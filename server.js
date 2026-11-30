@@ -35,17 +35,19 @@ function buildReview(id) {
     return { n: r.n, text: r.text, result, your, answer: r.mode === 'choice' ? r.options[r.correct] : null, points: r.points };
   });
 }
-function snapshot(forId) {
+function snapshot(forId, isHost = false) {
   const mine = forId ? picks.get(String(forId)) : null;
-  const reveal = game.mode === 'choice' && (game.phase === 'done' || game.phase === 'finished');
+  const finished = game.phase === 'finished';
+  // Players only learn correct/incorrect and scores after the game is finished. The host sees everything.
+  const reveal = game.mode === 'choice' && (finished || (isHost && game.phase === 'done'));
   return {
     ...game,
     correct: reveal ? secret.correct : null,
     review: game.phase === 'finished' && forId && players.has(String(forId)) ? buildReview(String(forId)) : null,
     answered: picks.size,
-    me: mine || null,
-    buzzers: game.buzzers.map((id, i) => ({ id: players.get(id)?.pub, name: players.get(id)?.name || 'Player', result: game.answers[i] || null })),
-    players: [...players.values()].map(p => ({ id: p.pub, name: p.name, score: p.score }))
+    me: mine ? { pick: mine.pick } : null,
+    buzzers: game.buzzers.map((id, i) => ({ id: players.get(id)?.pub, name: players.get(id)?.name || 'Player', result: isHost ? (game.answers[i] || null) : null })),
+    players: [...players.values()].map(p => ({ id: p.pub, name: p.name, score: (isHost || finished) ? p.score : null }))
   };
 }
 function sendState() {
@@ -86,7 +88,7 @@ const base = `<meta name="viewport" content="width=device-width, initial-scale=1
 </style>`;
 
 const PLAYER = `<!doctype html><html><head><title>Buzzer Quiz</title>${base}<style>
-main{max-width:560px;margin:6vh auto;text-align:center}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}
+main{max-width:560px;margin:6vh auto;text-align:center}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad,#choices button:disabled.primary{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}
 </style></head><body><main><div class="brand">⚡ Buzzer Quiz</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Choose a name and get ready to buzz in.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><br><div id="choices" hidden></div><button id="buzz" disabled>BUZZ!</button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -96,7 +98,7 @@ const post=(path,data)=>fetch(path,{method:'POST',headers:{'Content-Type':'appli
 let lastSig='';
 function renderChoices(){const m=state.me,sig=[state.question,state.phase,m?m.pick:'-',state.correct].join('|');if(sig===lastSig)return;lastSig=sig;
 $('choices').replaceChildren(...state.options.map((o,i)=>{const b=document.createElement('button');b.textContent=String.fromCharCode(65+i)+'. '+o;b.disabled=state.phase!=='open'||!!m;
-if(m&&m.pick===i)b.className=m.ok?'good':'bad';if(state.phase==='done'&&state.correct===i)b.className='good';b.onclick=()=>pick(i);return b}))}
+if(m&&m.pick===i)b.className='primary';b.onclick=()=>pick(i);return b}))}
 async function pick(i){await post('/api/answer',{id,choice:i});poll()}
 let joining=false;
 async function join(){if(joining)return;joining=true;try{await doJoin()}finally{joining=false}}
@@ -114,16 +116,16 @@ d.textContent='Q'+x.n+'. '+x.text+' — '+(x.result==='correct'?'✅ Correct':x.
 if(x.result!=='correct'&&x.answer){const s=document.createElement('small');s.textContent=(x.your?'You chose: '+x.your+' · ':'')+'Correct answer: '+x.answer;d.append(s)}
 wrap.append(d)});box.replaceChildren(head,wrap)}
 function draw(){if(!state||!pub)return;const me=state.players.find(p=>p.id===pub);if(!me){join();return}
-$('identity').textContent=me.name+' · '+me.score+' points';
+$('identity').textContent=me.name+(state.phase==='finished'?' · '+me.score+' points':'');
 if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts').join('\\n'):'No winners this time')+'\\n\\nYour score: '+me.score;renderReview();return}
 $('review').replaceChildren();$('round').textContent=state.phase==='lobby'?'Lobby':'Question '+state.question+' · '+state.phase;
 $('question').textContent=state.text||({lobby:'Waiting for the host…',open:'Get ready to buzz!',answering:'Answers are being checked',done:'Round complete'}[state.phase]);
 if(state.mode==='choice'){$('buzz').hidden=true;$('choices').hidden=false;renderChoices();const m=state.me,ca=state.options[state.correct];
-$('status').textContent=state.phase==='open'?(m?(m.ok?'Correct! +'+state.points+' points':'Wrong answer'):'Choose your answer'):state.phase==='done'?(m?(m.ok?'Correct! +'+state.points+' points':'Wrong. Correct answer: '+ca):'Time is up. Correct answer: '+ca):'The host will start shortly.';return}
+$('status').textContent=state.phase==='open'?(m?'Answer submitted ✓':'Choose your answer'):state.phase==='done'?(m?'Answer submitted ✓':'Time is up'):'The host will start shortly.';return}
 $('buzz').hidden=false;$('choices').hidden=true;
 const pos=state.buzzers.findIndex(x=>x.id===pub);
 $('buzz').disabled=state.phase!=='open'||pos!==-1;
-$('status').textContent=state.phase==='open'?(pos>=0?'You buzzed — position #'+(pos+1):'Buzz when you know the answer!'):state.phase==='answering'?(pos===state.turn?'Your turn to answer!':pos>=0?'You are #'+(pos+1)+' in the queue':(state.buzzers[state.turn]?.name||'Player')+' is answering…'):state.phase==='done'?(pos>=0?(state.buzzers[pos].result==='correct'?'Correct! +'+state.points+' points':'Not quite — round over'):'Round over'):'The host will start shortly.'}
+$('status').textContent=state.phase==='open'?(pos>=0?'You buzzed — position #'+(pos+1):'Buzz when you know the answer!'):state.phase==='answering'?(pos===state.turn?'Your turn to answer!':pos>=0?'You are #'+(pos+1)+' in the queue':(state.buzzers[state.turn]?.name||'Player')+' is answering…'):state.phase==='done'?'Round over':'The host will start shortly.'}
 </script></body></html>`;
 
 const HOST = `<!doctype html><html><head><title>Quiz Host</title>${base}<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>
@@ -182,7 +184,7 @@ const m=document.createElement('div');m.className='medal';m.textContent=['🥇',
 c.items.forEach(x=>{const n=document.createElement('div');n.className='names';n.textContent=x.name;d.append(n)});
 const pt=document.createElement('div');pt.className='pts';pt.textContent=c.items[0].score+' pts';
 const b=document.createElement('div');b.className='bar';d.append(pt,b);return d}))}
-async function poll(){try{const r=await fetch('/state',{cache:'no-store'});render(await r.json())}catch{}}
+async function poll(){try{const r=await fetch('/state?key='+encodeURIComponent(key),{cache:'no-store'});render(await r.json())}catch{}}
 poll();setInterval(poll,1000);
 </script></body></html>`;
 
@@ -195,7 +197,7 @@ const server = http.createServer(async (req, res) => {
         if (!keyOk(url.searchParams.get('key'))) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden — use the host URL printed in the server console.'); }
         return page(res, HOST.replace('__JOIN_URL__', () => JSON.stringify(joinUrl)));
       }
-      if (url.pathname === '/state') return json(res, 200, snapshot(url.searchParams.get('id')));
+      if (url.pathname === '/state') return json(res, 200, snapshot(url.searchParams.get('id'), keyOk(url.searchParams.get('key'))));
       if (url.pathname === '/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
         res.write(`data: ${JSON.stringify(snapshot())}\n\n`); streams.add(res);
@@ -230,7 +232,7 @@ const server = http.createServer(async (req, res) => {
         picks.set(id, { pick: c, ok });
         if (ok) p.score += game.points;
         scheduleState();
-        return json(res, 200, { ok: true, correct: ok });
+        return json(res, 200, { ok: true });
       }
       return json(res, 200, { ok: false });
     }
