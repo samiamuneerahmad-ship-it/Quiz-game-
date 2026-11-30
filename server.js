@@ -2,6 +2,8 @@
 'use strict';
 
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const PORT = Number(process.env.PORT) || 3000;
@@ -12,7 +14,7 @@ const localIP = Object.values(os.networkInterfaces()).flat().find(x => x && x.fa
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const joinUrl = PUBLIC_URL ? PUBLIC_URL + '/' : 'http://' + localIP + ':' + PORT + '/';
 
-// Preloaded quiz: UET Lahore (20 multiple-choice questions, 10 points each).
+// Preloaded quiz: UET Lahore (15 multiple-choice questions, 10 points each).
 // The host panel loads these automatically. Edit this list to change the questions.
 const PRESET = [
   {
@@ -115,28 +117,6 @@ const PRESET = [
     "correct": 2
   },
   {
-    "text": "Which degree was added in 1939, when the college became the Punjab College of Engineering and Technology?",
-    "points": 10,
-    "options": [
-      "Chemical Engineering",
-      "Civil Engineering",
-      "Mining Engineering",
-      "Architecture"
-    ],
-    "correct": 1
-  },
-  {
-    "text": "Which engineering programme started at UET in 1954?",
-    "points": 10,
-    "options": [
-      "Mining Engineering",
-      "Petroleum Engineering",
-      "Computer Science",
-      "Metallurgical Engineering"
-    ],
-    "correct": 0
-  },
-  {
     "text": "When UET received its university charter in 1962, what was it called?",
     "points": 10,
     "options": [
@@ -159,28 +139,6 @@ const PRESET = [
     "correct": 3
   },
   {
-    "text": "How did the Government of Punjab mark UET's 100th anniversary?",
-    "points": 10,
-    "options": [
-      "A commemorative coin and postage stamp",
-      "A new banknote",
-      "A public holiday in Lahore",
-      "Renaming GT Road"
-    ],
-    "correct": 0
-  },
-  {
-    "text": "Some UET halls of residence were inherited from Maclagan College and which other pre-1947 institution?",
-    "points": 10,
-    "options": [
-      "Forman Christian College",
-      "Sikh National College",
-      "Islamia College",
-      "Dayal Singh College"
-    ],
-    "correct": 1
-  },
-  {
     "text": "Which famous UETian sang \"Dil Dil Pakistan\" with the Vital Signs?",
     "points": 10,
     "options": [
@@ -201,17 +159,6 @@ const PRESET = [
       "Nadeem Omar"
     ],
     "correct": 0
-  },
-  {
-    "text": "Which UET graduate became a Senator in the Australian Parliament?",
-    "points": 10,
-    "options": [
-      "Fatima Payman",
-      "Mehreen Faruqi",
-      "Anne Aly",
-      "Penny Wong"
-    ],
-    "correct": 1
   },
   {
     "text": "UET's computer science research institute (KICS) is named after which Muslim scholar?",
@@ -328,9 +275,9 @@ const base = `<meta name="viewport" content="width=device-width, initial-scale=1
 :root{color-scheme:dark;--bg:#0b1020;--card:#151d32;--muted:#a9b5ce;--accent:#7c5cff;--green:#20c997;--red:#ff4d6d}*{box-sizing:border-box}body{margin:0;padding:24px;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(ellipse at top,#1a2550,var(--bg) 60%);color:#f7f8ff;min-height:100vh}button,input{font:inherit;border:0;border-radius:12px;padding:12px 16px}button{cursor:pointer;background:#293552;color:white;font-weight:700;transition:transform .12s,filter .12s}button:hover:not(:disabled){filter:brightness(1.15);transform:translateY(-1px)}button:disabled{opacity:.42;cursor:not-allowed}input{background:#0d1426;color:white;border:1px solid #35415c;min-width:0}h1,h2,h3,p{margin-top:0}.muted{color:var(--muted)}.card{background:rgba(21,29,50,.94);border:1px solid #2b3652;border-radius:20px;padding:22px;box-shadow:0 12px 40px #0003}.pill{display:inline-block;padding:6px 11px;border-radius:999px;background:#293552;color:#dce4ff;font-size:.85rem}.primary{background:var(--accent)}.good{background:#168a68}.bad{background:#bd3450}@media(max-width:600px){body{padding:14px}.card{padding:18px}}
 </style>`;
 
-const PLAYER = `<!doctype html><html><head><title>Buzzer Quiz</title>${base}<style>
-main{max-width:560px;margin:6vh auto;text-align:center}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad,#choices button:disabled.primary{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}#timer{font-size:2.4rem;font-weight:800;margin:12px 0 0;color:#c4b8ff}#timer.low{color:var(--red)}#timer[hidden]{display:none}
-</style></head><body><main><div class="brand">⚡ Buzzer Quiz</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Choose a name and get ready to buzz in.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled>BUZZ!</button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
+const PLAYER = `<!doctype html><html><head><title>UET Lahore Quiz</title>${base}<style>
+main{max-width:560px;margin:6vh auto;text-align:center}.logo{display:block;width:min(40vw,170px);height:min(40vw,170px);object-fit:contain;border-radius:50%;background:#fff;padding:6px;margin:0 auto 14px;box-shadow:0 8px 30px #0006}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad,#choices button:disabled.primary{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}#timer{font-size:2.4rem;font-weight:800;margin:12px 0 0;color:#c4b8ff}#timer.low{color:var(--red)}#timer[hidden]{display:none}
+</style></head><body><main><img class="logo" src="/logo" alt="UET Lahore" onerror="this.onerror=null;this.src=\'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ccircle cx=%2250%22 cy=%2250%22 r=%2248%22 fill=%22%23123a7a%22 stroke=%22%23fff%22 stroke-width=%223%22/%3E%3Ctext x=%2250%22 y=%2262%22 font-family=%22Arial%22 font-weight=%22800%22 font-size=%2234%22 fill=%22%23fff%22 text-anchor=%22middle%22%3EUET%3C/text%3E%3C/svg%3E\'"><div class="brand">UET Lahore Quiz</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Choose a name and get ready to buzz in.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled>BUZZ!</button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
@@ -393,7 +340,7 @@ const $=id=>document.getElementById(id),key=new URLSearchParams(location.search)
 const joinUrl=(/^(localhost|[0-9.]+)$/.test(location.hostname))?__JOIN_URL__:location.origin+'/';$('joinUrl').textContent=joinUrl;if(window.QRCode)new QRCode($('qr'),{text:joinUrl,width:128,height:128});
 let list=[],idx=0;try{list=JSON.parse(localStorage.quizList||'[]');idx=Number(localStorage.quizIdx||0)}catch{}
 function save(){localStorage.quizList=JSON.stringify(list);localStorage.quizIdx=idx}
-const PRESET=__PRESET__;if(localStorage.quizPreset!=='uet-v1'){list=PRESET.map(q=>({...q}));idx=0;localStorage.quizPreset='uet-v1';save()}
+const PRESET=__PRESET__;if(localStorage.quizPreset!=='uet-v2'){list=PRESET.map(q=>({...q}));idx=0;localStorage.quizPreset='uet-v2';save()}
 async function act(action,extra={}){const r=await fetch('/api/host',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,action,...extra})}).catch(()=>null);if(!r||!r.ok){alert('Host action failed. Check your host link.');return false}poll();return true}
 function empty(t){return Object.assign(document.createElement('li'),{textContent:t,className:'muted'})}
 function drawList(){$('list').replaceChildren(...(list.length?list.map((q,i)=>{const li=document.createElement('li');li.textContent=q.text+' ('+q.points+' pts, '+(q.options?q.options.length+' options':'buzzer')+')';if(i<idx)li.style.opacity=.45;const x=document.createElement('button');x.textContent='✕';x.style.cssText='margin-left:8px;padding:2px 8px';x.onclick=()=>{list.splice(i,1);if(i<idx)idx--;save();drawList()};li.append(x);return li}):[empty('No questions yet. Add your first one above.')]));$('start').textContent=idx<list.length?'Start question '+(idx+1):'No more questions'}
@@ -437,6 +384,15 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET') {
+      if (url.pathname === '/logo') {
+        // Put your UET logo next to server.js as uet-logo.png (or .jpg / .svg / .webp)
+        const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+        for (const ext of Object.keys(types)) {
+          const f = path.join(__dirname, 'uet-logo' + ext);
+          if (fs.existsSync(f)) { res.writeHead(200, { 'Content-Type': types[ext], 'Cache-Control': 'public, max-age=3600' }); return res.end(fs.readFileSync(f)); }
+        }
+        res.writeHead(404); return res.end();
+      }
       if (url.pathname === '/') return page(res, PLAYER);
       if (url.pathname === '/host') {
         if (!keyOk(url.searchParams.get('key'))) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden — use the host URL printed in the server console.'); }
