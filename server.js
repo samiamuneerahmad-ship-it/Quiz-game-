@@ -6,34 +6,46 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST_KEY = process.env.HOST_KEY || crypto.randomBytes(12).toString('hex');
-const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 120;
+const MAX_PLAYERS = 100;
 const localIP = Object.values(os.networkInterfaces()).flat().find(x => x && x.family === 'IPv4' && !x.internal)?.address || 'localhost';
 // Set PUBLIC_URL (e.g. https://my-quiz.onrender.com) when hosting online so phones on mobile data can join.
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const joinUrl = PUBLIC_URL ? PUBLIC_URL + '/' : 'http://' + localIP + ':' + PORT + '/';
 
 // phase: lobby -> open -> answering -> done -> (next question) ... -> finished
-const game = { phase: 'lobby', question: 0, text: '', points: 10, mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [], podiumMore: 0 };
+const game = { phase: 'lobby', question: 0, text: '', points: 10, mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [] };
 const players = new Map(); // secret id -> { pub, name, score }
-const picks = new Map(); // secret id -> { pick, ok } for multiple-choice questions
+let picks = new Map(); // secret id -> { pick, ok } for multiple-choice questions
+const rounds = []; // history of every question, used for each player's final answer review
 const secret = { correct: -1 }; // correct option index, only revealed when the question ends
 let nextPub = 1;
 const streams = new Set();
 let broadcastTimer;
 
+function buildReview(id) {
+  return rounds.map(r => {
+    let result = 'missed', your = null;
+    if (r.mode === 'choice') {
+      const p = r.picks.get(id);
+      if (p) { result = p.ok ? 'correct' : 'incorrect'; your = r.options[p.pick]; }
+    } else {
+      const i = r.buzzers.indexOf(id);
+      if (i >= 0 && r.answers[i]) result = r.answers[i];
+    }
+    return { n: r.n, text: r.text, result, your, answer: r.mode === 'choice' ? r.options[r.correct] : null, points: r.points };
+  });
+}
 function snapshot(forId) {
   const mine = forId ? picks.get(String(forId)) : null;
   const reveal = game.mode === 'choice' && (game.phase === 'done' || game.phase === 'finished');
   return {
     ...game,
     correct: reveal ? secret.correct : null,
+    review: game.phase === 'finished' && forId && players.has(String(forId)) ? buildReview(String(forId)) : null,
     answered: picks.size,
     me: mine || null,
     buzzers: game.buzzers.map((id, i) => ({ id: players.get(id)?.pub, name: players.get(id)?.name || 'Player', result: game.answers[i] || null })),
-    pollMs: players.size > 150 ? 2000 : players.size > 60 ? 1500 : 1000,
-    players: forId
-      ? (players.get(String(forId)) ? [{ id: players.get(String(forId)).pub, name: players.get(String(forId)).name, score: players.get(String(forId)).score }] : [])
-      : [...players.values()].map(p => ({ id: p.pub, name: p.name, score: p.score }))
+    players: [...players.values()].map(p => ({ id: p.pub, name: p.name, score: p.score }))
   };
 }
 function sendState() {
@@ -74,8 +86,8 @@ const base = `<meta name="viewport" content="width=device-width, initial-scale=1
 </style>`;
 
 const PLAYER = `<!doctype html><html><head><title>Buzzer Quiz</title>${base}<style>
-main{max-width:560px;margin:6vh auto;text-align:center}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad{opacity:1}
-</style></head><body><main><div class="brand">⚡ Buzzer Quiz</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Choose a name and get ready to buzz in.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><br><div id="choices" hidden></div><button id="buzz" disabled>BUZZ!</button><div id="status" class="status"></div><p class="muted">One buzz or answer per question.</p></section></main>
+main{max-width:560px;margin:6vh auto;text-align:center}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}
+</style></head><body><main><div class="brand">⚡ Buzzer Quiz</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Choose a name and get ready to buzz in.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><br><div id="choices" hidden></div><button id="buzz" disabled>BUZZ!</button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
@@ -91,13 +103,20 @@ async function join(){if(joining)return;joining=true;try{await doJoin()}finally{
 async function doJoin(){name=$('name').value.trim()||name;if(!name)return;localStorage.quizPlayerName=name;const r=await post('/api/join',{id,name});if(r&&r.pub){pub=r.pub;$('join').hidden=true;$('game').hidden=false;draw()}else alert('Could not join. The game may be full.')}
 $('name').value=name;$('joinForm').addEventListener('submit',e=>{e.preventDefault();join()});$('buzz').onclick=async()=>{await post('/api/buzz',{id});poll()};
 function onState(s){state=s;if(!pub&&name){join();return}draw()}
-let pollMs=1000;
-async function poll(){try{const r=await fetch('/state?id='+encodeURIComponent(id),{cache:'no-store'});const s=await r.json();pollMs=s.pollMs||1000;onState(s)}catch{}}
-(async function loop(){await poll();setTimeout(loop,pollMs+Math.random()*300)})();
+async function poll(){try{const r=await fetch('/state?id='+encodeURIComponent(id),{cache:'no-store'});onState(await r.json())}catch{}}
+poll();setInterval(poll,1000);
+function renderReview(){const rv=state.review||[],box=$('review');if(!rv.length){box.replaceChildren();return}
+const ok=rv.filter(x=>x.result==='correct').length;
+const head=document.createElement('h3');head.textContent='Your answers: '+ok+' / '+rv.length+' correct';
+const wrap=document.createElement('div');wrap.className='rv';
+rv.forEach(x=>{const d=document.createElement('div');d.className=x.result==='correct'?'c':x.result==='incorrect'?'x':'';
+d.textContent='Q'+x.n+'. '+x.text+' — '+(x.result==='correct'?'✅ Correct':x.result==='incorrect'?'❌ Incorrect':'⏭ No answer');
+if(x.result!=='correct'&&x.answer){const s=document.createElement('small');s.textContent=(x.your?'You chose: '+x.your+' · ':'')+'Correct answer: '+x.answer;d.append(s)}
+wrap.append(d)});box.replaceChildren(head,wrap)}
 function draw(){if(!state||!pub)return;const me=state.players.find(p=>p.id===pub);if(!me){join();return}
 $('identity').textContent=me.name+' · '+me.score+' points';
-if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts').join('\\n'):'No winners this time')+(state.podiumMore?'\\n+ '+state.podiumMore+' more tied':'')+'\\n\\nYour score: '+me.score;return}
-$('round').textContent=state.phase==='lobby'?'Lobby':'Question '+state.question+' · '+state.phase;
+if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts').join('\\n'):'No winners this time')+'\\n\\nYour score: '+me.score;renderReview();return}
+$('review').replaceChildren();$('round').textContent=state.phase==='lobby'?'Lobby':'Question '+state.question+' · '+state.phase;
 $('question').textContent=state.text||({lobby:'Waiting for the host…',open:'Get ready to buzz!',answering:'Answers are being checked',done:'Round complete'}[state.phase]);
 if(state.mode==='choice'){$('buzz').hidden=true;$('choices').hidden=false;renderChoices();const m=state.me,ca=state.options[state.correct];
 $('status').textContent=state.phase==='open'?(m?(m.ok?'Correct! +'+state.points+' points':'Wrong answer'):'Choose your answer'):state.phase==='done'?(m?(m.ok?'Correct! +'+state.points+' points':'Wrong. Correct answer: '+ca):'Time is up. Correct answer: '+ca):'The host will start shortly.';return}
@@ -109,11 +128,20 @@ $('status').textContent=state.phase==='open'?(pos>=0?'You buzzed — position #'
 
 const HOST = `<!doctype html><html><head><title>Quiz Host</title>${base}<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>
 main{max-width:1100px;margin:auto}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.header{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:18px}.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.controls input[type=text]{flex:1;min-width:180px}.controls input[type=number]{width:90px}.queue{padding:0;list-style:none}.queue li,.player{padding:11px 13px;background:#0d1426;border-radius:12px;margin:8px 0}.active{border:1px solid var(--accent)}#qr{background:white;padding:8px;border-radius:12px;width:144px;height:144px;display:grid;place-items:center}#qr img{max-width:128px}.winner{color:var(--green)}.wrong{color:var(--red)}.opt{display:flex;gap:8px;align-items:center;margin-top:8px}.opt input[type=text]{flex:1}input[type=radio]{padding:0;width:18px;height:18px;accent-color:#20c997}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+#podium{position:fixed;inset:0;z-index:50;background:radial-gradient(ellipse at top,#2a1f6b,#0b1020 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:3vh 3vw;text-align:center}#podium[hidden]{display:none}
+#podium h1{font-size:clamp(2.2rem,6vw,5.5rem);margin:0 0 2vh}.pbtns{position:fixed;top:16px;right:16px;display:flex;gap:8px}
+.stage{display:flex;align-items:flex-end;justify-content:center;gap:2vw;width:100%;height:72vh}
+.col{flex:1;max-width:30vw;display:flex;flex-direction:column;justify-content:flex-end;animation:rise .9s ease-out both}
+.medal{font-size:clamp(3rem,9vw,8rem);line-height:1}.names{font-size:clamp(1.5rem,4.2vw,3.8rem);font-weight:800;word-break:break-word}.pts{font-size:clamp(1.2rem,2.8vw,2.4rem);color:#c4b8ff;margin:.5vh 0 1vh}
+.bar{border-radius:18px 18px 0 0}.r1 .bar{height:30vh;background:linear-gradient(#ffd54a,#c99700)}.r2 .bar{height:21vh;background:linear-gradient(#e3e8f2,#8e99ad)}.r3 .bar{height:14vh;background:linear-gradient(#e5a46b,#9c5a22)}
+.r3{animation-delay:.2s}.r2{animation-delay:1s}.r1{animation-delay:1.8s}
+@keyframes rise{from{opacity:0;transform:translateY(60px)}to{opacity:1;transform:none}}
 </style></head><body><main><header class="header"><div><div class="brand">⚡ Buzzer Quiz</div><h1>Host control room</h1><div id="summary" class="muted">Connecting…</div></div><div class="card" style="display:flex;gap:16px;align-items:center"><div id="qr"></div><div><strong>Scan to join</strong><p id="joinUrl" class="muted" style="margin:6px 0 0;word-break:break-all"></p></div></div></header>
 <div class="grid">
 <section class="card"><h2>1. Your questions</h2><div class="controls"><input id="questionInput" type="text" maxlength="200" placeholder="Type a question"><label>Points <input id="points" type="number" min="1" max="1000" value="10"></label></div><div class="opt"><input id="o0" type="text" maxlength="80" placeholder="Option A"><label><input type="radio" name="correct" value="0" checked> correct</label></div><div class="opt"><input id="o1" type="text" maxlength="80" placeholder="Option B"><label><input type="radio" name="correct" value="1"> correct</label></div><div class="opt"><input id="o2" type="text" maxlength="80" placeholder="Option C"><label><input type="radio" name="correct" value="2"> correct</label></div><div class="opt"><input id="o3" type="text" maxlength="80" placeholder="Option D"><label><input type="radio" name="correct" value="3"> correct</label></div><div class="controls" style="margin-top:12px"><button id="add" class="primary">Add question</button></div><p class="muted" style="margin:10px 0 0">Fill 2 to 4 options and tick the correct one. Leave all options empty for a buzzer question.</p><ol id="list" class="queue"></ol></section>
-<section class="card"><h2>2. Run the game</h2><div class="controls"><button id="start" class="primary">Start question</button><button id="close">Close question</button></div><hr style="border-color:#2b3652;margin:22px 0"><h2 id="current">No one is answering</h2><div class="controls"><button id="correct" class="good">✓ Correct</button><button id="incorrect" class="bad">✕ Incorrect</button></div><p class="muted" style="margin:12px 0 0">Questions with options are answered on the phones and scored automatically. For buzzer questions: a correct answer ends the round, an incorrect one passes to the next person.</p><hr style="border-color:#2b3652;margin:22px 0"><div class="controls"><button id="finish" class="good">🏆 Finish game &amp; show winner</button><button id="reset">New game (reset)</button></div></section>
+<section class="card"><h2>2. Run the game</h2><div class="controls"><button id="start" class="primary">Start question</button><button id="close">Close question</button></div><hr style="border-color:#2b3652;margin:22px 0"><h2 id="current">No one is answering</h2><div class="controls"><button id="correct" class="good">✓ Correct</button><button id="incorrect" class="bad">✕ Incorrect</button></div><p class="muted" style="margin:12px 0 0">Questions with options are answered on the phones and scored automatically. For buzzer questions: a correct answer ends the round, an incorrect one passes to the next person.</p><hr style="border-color:#2b3652;margin:22px 0"><div class="controls"><button id="finish" class="good">🏆 Finish game &amp; show winner</button><button id="winners">📺 Winners screen</button><button id="reset">New game (reset)</button></div></section>
 <section class="card"><h2>Buzz queue</h2><ol id="queue" class="queue"><li class="muted">No buzzes yet</li></ol></section><section class="card"><h2>Leaderboard</h2><ol id="leaderboard" class="queue"><li class="muted">No players yet</li></ol></section><section class="card"><h2>Players <span id="playerCount" class="pill">0</span></h2><div id="players"></div></section></div></main>
+<div id="podium" hidden><div class="pbtns"><button id="fs">⛶ Full screen</button><button id="pclose">✕ Close</button></div><h1>🏆 Top 3 Winners</h1><div id="stage" class="stage"></div></div>
 <script>
 const $=id=>document.getElementById(id),key=new URLSearchParams(location.search).get('key');
 const joinUrl=(/^(localhost|[0-9.]+)$/.test(location.hostname))?__JOIN_URL__:location.origin+'/';$('joinUrl').textContent=joinUrl;if(window.QRCode)new QRCode($('qr'),{text:joinUrl,width:128,height:128});
@@ -132,14 +160,28 @@ list.push(q);$('questionInput').value='';for(let i=0;i<4;i++)$('o'+i).value='';s
 $('questionInput').addEventListener('keydown',e=>{if(e.key==='Enter')$('add').click()});
 $('start').onclick=async()=>{if(idx>=list.length){alert('Add a question first.');return}if(await act('open',list[idx])){idx++;save();drawList()}};
 $('close').onclick=()=>act('close');$('correct').onclick=()=>act('correct');$('incorrect').onclick=()=>act('incorrect');
-$('finish').onclick=()=>confirm('Finish the game and show the winner?')&&act('finish');
+$('finish').onclick=async()=>{if(confirm('Finish the game and show the winners?')&&await act('finish')){dismissed=false;$('podium').hidden=false;try{await $('podium').requestFullscreen()}catch{}}};
+$('winners').onclick=()=>{dismissed=false;lastPod='';poll()};
+$('pclose').onclick=()=>{dismissed=true;$('podium').hidden=true;if(document.fullscreenElement)document.exitFullscreen()};
+$('fs').onclick=()=>{try{$('podium').requestFullscreen()}catch{}};
 $('reset').onclick=async()=>{if(confirm('Reset all scores and start a new game?')&&await act('reset')){idx=0;save();drawList()}};
 drawList();
 function render(s){$('summary').textContent='Question '+s.question+' · '+s.phase+' · '+s.players.length+' player'+(s.players.length===1?'':'s');$('playerCount').textContent=s.players.length;
-const current=s.phase==='answering'?s.buzzers[s.turn]:null;$('current').textContent=s.phase==='finished'?(s.podium.length?'🏆 '+s.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' ('+x.score+')').join('   ')+(s.podiumMore?'   + '+s.podiumMore+' more tied':''):'Game over'):s.mode==='choice'&&s.phase==='open'?'Answers in: '+s.answered+' / '+s.players.length:s.mode==='choice'&&s.phase==='done'?'Correct answer: '+(s.options[s.correct]||''):current?'Answering now: '+current.name:(s.text?'Question: '+s.text:'No one is answering');
+const current=s.phase==='answering'?s.buzzers[s.turn]:null;$('current').textContent=s.phase==='finished'?(s.podium.length?'🏆 '+s.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' ('+x.score+')').join('   '):'Game over'):s.mode==='choice'&&s.phase==='open'?'Answers in: '+s.answered+' / '+s.players.length:s.mode==='choice'&&s.phase==='done'?'Correct answer: '+(s.options[s.correct]||''):current?'Answering now: '+current.name:(s.text?'Question: '+s.text:'No one is answering');
 $('correct').disabled=$('incorrect').disabled=s.phase!=='answering';$('close').disabled=s.phase!=='open';$('start').disabled=!(s.phase==='lobby'||s.phase==='done');$('finish').disabled=s.phase==='finished';
 $('queue').replaceChildren(...(s.buzzers.length?s.buzzers.map((b,i)=>{const li=document.createElement('li');li.textContent='#'+(i+1)+' · '+b.name+(b.result==='correct'?' ✓':b.result==='incorrect'?' ✕':'');if(s.phase==='answering'&&i===s.turn)li.classList.add('active');return li}):[empty('No buzzes yet')]));
-const sorted=[...s.players].sort((a,b)=>b.score-a.score);$('leaderboard').replaceChildren(...(sorted.length?sorted.slice(0,10).map(p=>{const li=document.createElement('li');li.textContent=p.name+' — '+p.score+' pts';return li}):[empty('No players yet')]));$('players').replaceChildren(...s.players.map(p=>{const d=document.createElement('div');d.className='player';d.textContent=p.name+' · '+p.score+' pts';return d}));}
+const sorted=[...s.players].sort((a,b)=>b.score-a.score);$('leaderboard').replaceChildren(...(sorted.length?sorted.slice(0,10).map(p=>{const li=document.createElement('li');li.textContent=p.name+' — '+p.score+' pts';return li}):[empty('No players yet')]));$('players').replaceChildren(...s.players.map(p=>{const d=document.createElement('div');d.className='player';d.textContent=p.name+' · '+p.score+' pts';return d}));showPodium(s)}
+let dismissed=false,lastPod='';
+function showPodium(s){const p=$('podium');if(s.phase!=='finished'){dismissed=false;p.hidden=true;lastPod='';return}
+if(dismissed){p.hidden=true;return}p.hidden=false;
+const sig=JSON.stringify(s.podium);if(sig===lastPod)return;lastPod=sig;const st=$('stage');
+if(!s.podium.length){const d=document.createElement('div');d.className='names';d.textContent='No winners this time';st.replaceChildren(d);return}
+const cols=[2,1,3].map(r=>({r,items:s.podium.filter(x=>x.rank===r)})).filter(c=>c.items.length);
+st.replaceChildren(...cols.map(c=>{const d=document.createElement('div');d.className='col r'+c.r;
+const m=document.createElement('div');m.className='medal';m.textContent=['🥇','🥈','🥉'][c.r-1];d.append(m);
+c.items.forEach(x=>{const n=document.createElement('div');n.className='names';n.textContent=x.name;d.append(n)});
+const pt=document.createElement('div');pt.className='pts';pt.textContent=c.items[0].score+' pts';
+const b=document.createElement('div');b.className='bar';d.append(pt,b);return d}))}
 async function poll(){try{const r=await fetch('/state',{cache:'no-store'});render(await r.json())}catch{}}
 poll();setInterval(poll,1000);
 </script></body></html>`;
@@ -201,9 +243,10 @@ const server = http.createServer(async (req, res) => {
         game.buzzers = []; game.answers = []; game.turn = 0; game.phase = 'open';
         const opts = Array.isArray(body.options) ? body.options.map(o => String(o || '').trim().slice(0, 80)).filter(Boolean).slice(0, 6) : [];
         const c = Number(body.correct);
-        picks.clear();
+        picks = new Map();
         if (opts.length >= 2 && Number.isInteger(c) && c >= 0 && c < opts.length) { game.mode = 'choice'; game.options = opts; secret.correct = c; }
         else { game.mode = 'buzz'; game.options = []; secret.correct = -1; }
+        rounds.push({ n: game.question, text: game.text, mode: game.mode, options: game.options, correct: secret.correct, points: game.points, picks, buzzers: game.buzzers, answers: game.answers });
       } else if (action === 'close' && game.phase === 'open') {
         game.phase = game.mode === 'choice' ? 'done' : (game.buzzers.length ? 'answering' : 'done');
       } else if ((action === 'correct' || action === 'incorrect') && game.phase === 'answering' && game.turn < game.buzzers.length) {
@@ -217,15 +260,13 @@ const server = http.createServer(async (req, res) => {
       } else if (action === 'finish' && game.phase !== 'finished') {
         // Top 3 places (ties share a rank, so a tie for 3rd shows everyone tied)
         const ranked = [...players.values()].filter(p => p.score > 0).sort((a, b) => b.score - a.score);
-        const eligible = ranked.map(p => ({ name: p.name, score: p.score, rank: 1 + ranked.filter(q => q.score > p.score).length })).filter(x => x.rank <= 3);
-        game.podium = eligible.slice(0, 10); // long ties are shortened; the rest are counted
-        game.podiumMore = eligible.length - game.podium.length;
+        game.podium = ranked.map(p => ({ name: p.name, score: p.score, rank: 1 + ranked.filter(q => q.score > p.score).length })).filter(x => x.rank <= 3);
         game.winners = game.podium.filter(x => x.rank === 1).map(x => x.name);
         game.phase = 'finished';
       } else if (action === 'reset') {
         for (const p of players.values()) p.score = 0;
-        Object.assign(game, { phase: 'lobby', question: 0, text: '', mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [], podiumMore: 0 });
-        picks.clear(); secret.correct = -1;
+        Object.assign(game, { phase: 'lobby', question: 0, text: '', mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [] });
+        picks = new Map(); rounds.length = 0; secret.correct = -1;
       } else return json(res, 400, { error: 'Action is not valid in the current game phase' });
       sendState(); return json(res, 200, { ok: true });
     }
