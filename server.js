@@ -14,6 +14,28 @@ const localIP = Object.values(os.networkInterfaces()).flat().find(x => x && x.fa
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const joinUrl = PUBLIC_URL ? PUBLIC_URL + '/' : 'http://' + localIP + ':' + PORT + '/';
 
+
+// UET Lahore logo from Wikipedia (fetched once by the server, then cached in memory)
+const LOGO_URLS = [
+  'https://en.wikipedia.org/wiki/Special:FilePath/University_of_Engineering_and_Technology_Lahore_logo.svg',
+  'https://commons.wikimedia.org/wiki/Special:FilePath/University_of_Engineering_and_Technology_Lahore_logo.svg',
+  'https://en.wikipedia.org/wiki/Special:FilePath/UET_Lahore_Logo_II.jpg'
+];
+let wikiLogo = null, wikiLogoTried = 0;
+async function getWikiLogo() {
+  if (wikiLogo) return wikiLogo;
+  if (typeof fetch !== 'function' || Date.now() - wikiLogoTried < 60000) return null; // retry at most once a minute
+  wikiLogoTried = Date.now();
+  for (const u of LOGO_URLS) {
+    try {
+      const r = await fetch(u, { redirect: 'follow', headers: { 'User-Agent': 'UETQuiz/1.0 (class quiz game)' }, signal: AbortSignal.timeout(8000) });
+      const type = (r.headers.get('content-type') || '').split(';')[0];
+      if (r.ok && type.startsWith('image/')) { wikiLogo = { type, buf: Buffer.from(await r.arrayBuffer()) }; return wikiLogo; }
+    } catch {}
+  }
+  return null;
+}
+
 // Preloaded quiz: UET Lahore (15 multiple-choice questions, 10 points each).
 // The host panel loads these automatically. Edit this list to change the questions.
 const PRESET = [
@@ -385,12 +407,14 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET') {
       if (url.pathname === '/logo') {
-        // Put the UET logo next to server.js as uet-logo.png (or .jpg / .svg / .webp)
+        // 1) your own file next to server.js (uet-logo.png/.jpg/.svg/.webp) wins; 2) otherwise the logo from Wikipedia
         const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
         for (const ext of Object.keys(types)) {
           const f = path.join(__dirname, 'uet-logo' + ext);
           if (fs.existsSync(f)) { res.writeHead(200, { 'Content-Type': types[ext], 'Cache-Control': 'public, max-age=3600' }); return res.end(fs.readFileSync(f)); }
         }
+        const w = await getWikiLogo();
+        if (w) { res.writeHead(200, { 'Content-Type': w.type, 'Cache-Control': 'public, max-age=86400' }); return res.end(w.buf); }
         res.writeHead(404); return res.end();
       }
       if (url.pathname === '/') return page(res, PLAYER);
@@ -480,6 +504,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+getWikiLogo();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`\nPlayers join: ${joinUrl}\nHost panel:   ${joinUrl}host?key=${HOST_KEY}\n`);
 });
