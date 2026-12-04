@@ -8,7 +8,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST_KEY = process.env.HOST_KEY || crypto.randomBytes(12).toString('hex');
-const MAX_PLAYERS = 100;
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 200; // set MAX_PLAYERS in Render to change
 const localIP = Object.values(os.networkInterfaces()).flat().find(x => x && x.family === 'IPv4' && !x.internal)?.address || 'localhost';
 // Set PUBLIC_URL (e.g. https://my-quiz.onrender.com) when hosting online so phones on mobile data can join.
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
@@ -208,7 +208,7 @@ const PRESET = [
 
 // phase: lobby -> open -> answering -> done -> (next question) ... -> finished
 const game = { phase: 'lobby', question: 0, deadline: 0, text: '', points: 10, mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [] };
-const players = new Map(); // secret id -> { pub, name, score }
+const players = new Map(); // secret id -> { pub, name, score, time } (time = total ms taken on correct answers, used as tie-breaker)
 const removed = new Set(); // ids removed by the host: they must press Join again (no silent auto-rejoin)
 let picks = new Map(); // secret id -> { pick, ok } for multiple-choice questions
 const rounds = []; // history of every question, used for each player's final answer review
@@ -220,6 +220,8 @@ let broadcastTimer;
 // Each question stays open for this many seconds, then closes automatically.
 const QUESTION_SECONDS = Number(process.env.QUESTION_SECONDS) || 30;
 let roundTimer;
+let openedAt = 0; // when the current question opened (server clock)
+const buzzMs = []; // buzzer mode: ms each buzzer took to buzz, parallel to game.buzzers
 function closeRound() {
   clearTimeout(roundTimer);
   game.deadline = 0;
@@ -227,6 +229,7 @@ function closeRound() {
 }
 function startTimer() {
   clearTimeout(roundTimer);
+  openedAt = Date.now();
   game.deadline = Date.now() + QUESTION_SECONDS * 1000;
   const q = game.question;
   roundTimer = setTimeout(() => { if (game.phase === 'open' && game.question === q) { closeRound(); sendState(); } }, QUESTION_SECONDS * 1000);
@@ -333,7 +336,7 @@ if(x.result!=='correct'&&x.answer){const s=document.createElement('small');s.tex
 wrap.append(d)});box.replaceChildren(head,wrap)}
 function draw(){if(!state||!pub)return;const me=state.players.find(p=>p.id===pub);if(!me){auto=true;join();return}
 $('identity').textContent=me.name+(state.phase==='finished'?' · '+me.score+' points':'');
-if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts').join('\\n'):'No winners this time')+'\\n\\nYour score: '+me.score;renderReview();return}
+if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts'+(x.tie?' · ⏱ '+(x.time/1000).toFixed(1)+'s':'')).join('\\n'):'No winners this time')+'\\n\\nYour score: '+me.score;renderReview();return}
 $('review').replaceChildren();$('round').textContent=state.phase==='lobby'?'Lobby':'Question '+state.question+' · '+state.phase;
 $('question').textContent=(state.mode==='choice'&&state.phase==='done')?'⏱ Time is up!':state.text||({lobby:'Waiting for the host…',open:'Get ready to buzz!',answering:'Answers are being checked',done:'Round complete'}[state.phase]);
 if(state.mode==='choice'){$('buzz').hidden=true;const m=state.me;
@@ -402,7 +405,7 @@ const cols=[2,1,3].map(r=>({r,items:s.podium.filter(x=>x.rank===r)})).filter(c=>
 st.replaceChildren(...cols.map(c=>{const d=document.createElement('div');d.className='col r'+c.r;
 const m=document.createElement('div');m.className='medal';m.textContent=['🥇','🥈','🥉'][c.r-1];d.append(m);
 c.items.forEach(x=>{const n=document.createElement('div');n.className='names';n.textContent=x.name;d.append(n)});
-const pt=document.createElement('div');pt.className='pts';pt.textContent=c.items[0].score+' pts';
+const pt=document.createElement('div');pt.className='pts';pt.textContent=c.items[0].score+' pts'+(c.items[0].tie?' · ⏱ '+(c.items[0].time/1000).toFixed(1)+'s':'');
 const b=document.createElement('div');b.className='bar';d.append(pt,b);return d}))}
 async function poll(){try{const r=await fetch('/state?key='+encodeURIComponent(key),{cache:'no-store'});render(await r.json())}catch{}}
 poll();setInterval(poll,1000);
@@ -449,13 +452,13 @@ const server = http.createServer(async (req, res) => {
       removed.delete(id);
       const existing = players.get(id);
       if (!existing && players.size >= MAX_PLAYERS) return json(res, 400, { error: 'Game is full' });
-      const p = existing || { pub: String(nextPub++), name, score: 0 };
+      const p = existing || { pub: String(nextPub++), name, score: 0, time: 0 };
       p.name = name; players.set(id, p); scheduleState();
       return json(res, 200, { ok: true, pub: p.pub });
     }
     if (url.pathname === '/api/buzz') {
       const id = String(body.id || '');
-      if (game.phase === 'open' && game.mode === 'buzz' && players.has(id) && !game.buzzers.includes(id)) { game.buzzers.push(id); sendState(); }
+      if (game.phase === 'open' && game.mode === 'buzz' && players.has(id) && !game.buzzers.includes(id)) { game.buzzers.push(id); buzzMs.push(Date.now() - openedAt); sendState(); }
       return json(res, 200, { ok: true });
     }
     if (url.pathname === '/api/answer') {
@@ -463,7 +466,7 @@ const server = http.createServer(async (req, res) => {
       if (game.phase === 'open' && game.mode === 'choice' && Date.now() <= game.deadline + 1000 && p && !picks.has(id) && Number.isInteger(c) && c >= 0 && c < game.options.length) {
         const ok = c === secret.correct;
         picks.set(id, { pick: c, ok });
-        if (ok) p.score += game.points;
+        if (ok) { p.score += game.points; p.time = (p.time || 0) + Math.min(Date.now() - openedAt, QUESTION_SECONDS * 1000 + 1000); }
         scheduleState();
         return json(res, 200, { ok: true });
       }
@@ -475,7 +478,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'open' && game.phase !== 'finished' && game.phase !== 'open' && game.phase !== 'answering') {
         game.question++; game.text = String(body.text || '').trim().slice(0, 200);
         game.points = Math.max(1, Math.min(1000, Number(body.points) || 10));
-        game.buzzers = []; game.answers = []; game.turn = 0; game.phase = 'open'; startTimer();
+        buzzMs.length = 0; game.buzzers = []; game.answers = []; game.turn = 0; game.phase = 'open'; startTimer();
         const opts = Array.isArray(body.options) ? body.options.map(o => String(o || '').trim().slice(0, 80)).filter(Boolean).slice(0, 6) : [];
         const c = Number(body.correct);
         picks = new Map();
@@ -487,21 +490,24 @@ const server = http.createServer(async (req, res) => {
       } else if ((action === 'correct' || action === 'incorrect') && game.phase === 'answering' && game.turn < game.buzzers.length) {
         const id = game.buzzers[game.turn]; game.answers[game.turn] = action;
         if (action === 'correct') {
-          const p = players.get(id); if (p) p.score += game.points;
+          const p = players.get(id); if (p) { p.score += game.points; p.time = (p.time || 0) + (buzzMs[game.turn] || 0); }
           game.phase = 'done'; // correct answer ends the round
         } else {
           game.turn++; if (game.turn >= game.buzzers.length) game.phase = 'done';
         }
       } else if (action === 'finish' && game.phase !== 'finished') {
-        // Top 3 places (ties share a rank, so a tie for 3rd shows everyone tied)
-        const ranked = [...players.values()].filter(p => p.score > 0).sort((a, b) => b.score - a.score);
-        game.podium = ranked.map(p => ({ name: p.name, score: p.score, rank: 1 + ranked.filter(q => q.score > p.score).length })).filter(x => x.rank <= 3);
+        // Top 3 places. Higher score wins; players with the same score are ranked by total time taken on their
+        // correct answers (less time = better rank). Only an exact tie in both share a rank.
+        const t = p => p.time || 0;
+        const ranked = [...players.values()].filter(p => p.score > 0).sort((a, b) => b.score - a.score || t(a) - t(b));
+        const better = (q, p) => q.score > p.score || (q.score === p.score && t(q) < t(p));
+        game.podium = ranked.map(p => ({ name: p.name, score: p.score, time: t(p), tie: ranked.some(q => q !== p && q.score === p.score), rank: 1 + ranked.filter(q => better(q, p)).length })).filter(x => x.rank <= 3);
         game.winners = game.podium.filter(x => x.rank === 1).map(x => x.name);
         clearTimeout(roundTimer); game.deadline = 0; game.phase = 'finished';
       } else if (action === 'removeAll') {
         // Remove every participant (they return to the join screen); questions/game phase stay as they are
         for (const id of players.keys()) removed.add(id);
-        players.clear(); picks = new Map();
+        players.clear(); picks = new Map(); buzzMs.length = 0;
         for (const r of rounds) r.picks = new Map();
         game.buzzers = []; game.answers = []; game.turn = 0;
       } else if (action === 'kick') {
@@ -509,9 +515,9 @@ const server = http.createServer(async (req, res) => {
         if (!target) return json(res, 400, { error: 'Player not found' });
         removed.add(target[0]); players.delete(target[0]); picks.delete(target[0]);
         const bi = game.buzzers.indexOf(target[0]);
-        if (bi >= 0) { game.buzzers.splice(bi, 1); game.answers.splice(bi, 1); if (game.turn > bi) game.turn--; }
+        if (bi >= 0) { game.buzzers.splice(bi, 1); game.answers.splice(bi, 1); buzzMs.splice(bi, 1); if (game.turn > bi) game.turn--; }
       } else if (action === 'reset') {
-        clearTimeout(roundTimer); for (const p of players.values()) p.score = 0;
+        clearTimeout(roundTimer); buzzMs.length = 0; for (const p of players.values()) { p.score = 0; p.time = 0; }
         Object.assign(game, { phase: 'lobby', question: 0, deadline: 0, text: '', mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [] });
         picks = new Map(); rounds.length = 0; secret.correct = -1;
       } else return json(res, 400, { error: 'Action is not valid in the current game phase' });
