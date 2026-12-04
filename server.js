@@ -214,6 +214,7 @@ let picks = new Map(); // secret id -> { pick, ok } for multiple-choice question
 const rounds = []; // history of every question, used for each player's final answer review
 const secret = { correct: -1 }; // correct option index, only revealed when the question ends
 let nextPub = 1;
+let sessionId = crypto.randomBytes(6).toString('hex'); // changes on server restart / host reset, so players see the rules again for a new game
 const streams = new Set();
 let broadcastTimer;
 
@@ -261,7 +262,7 @@ function snapshot(forId, isHost = false) {
     answered: picks.size,
     me: mine ? { pick: mine.pick } : null,
     buzzers: game.buzzers.map((id, i) => ({ id: players.get(id)?.pub, name: players.get(id)?.name || 'Player', result: isHost ? (game.answers[i] || null) : null })),
-    players: [...players.values()].map(p => ({ id: p.pub, name: p.name, score: (isHost || finished) ? p.score : null }))
+    players: [...players.values()].map(p => ({ id: p.pub, name: p.name, ready: !!p.ready, score: (isHost || finished) ? p.score : null }))
   };
 }
 function sendState() {
@@ -302,8 +303,18 @@ const base = `<meta name="viewport" content="width=device-width, initial-scale=1
 </style>`;
 
 const PLAYER = `<!doctype html><html><head><title>UET QUIZ</title>${base}<style>
-main{max-width:560px;margin:6vh auto;text-align:center}.logo{display:block;width:min(46vw,190px);height:min(46vw,190px);object-fit:contain;border-radius:50%;background:#fff;padding:6px;margin:0 auto 14px;box-shadow:0 8px 30px #0006}.brand{font-size:1.5rem!important;margin-bottom:6px}#buzz{display:none!important}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad,#choices button:disabled.primary{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}#timer{font-size:2.4rem;font-weight:800;margin:12px 0 0;color:#c4b8ff}#timer.low{color:var(--red)}#timer[hidden]{display:none}
-</style></head><body><main><img class="logo" src="/logo" alt="UET Lahore" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ccircle cx=%2250%22 cy=%2250%22 r=%2248%22 fill=%22%23123a7a%22 stroke=%22%23fff%22 stroke-width=%223%22/%3E%3Ctext x=%2250%22 y=%2262%22 font-family=%22Arial%22 font-weight=%22800%22 font-size=%2234%22 fill=%22%23fff%22 text-anchor=%22middle%22%3EUET%3C/text%3E%3C/svg%3E'"><div class="brand">UET QUIZ</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Enter your name to join the quiz.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled hidden style="display:none"></button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
+main{max-width:560px;margin:6vh auto;text-align:center}.logo{display:block;width:min(46vw,190px);height:min(46vw,190px);object-fit:contain;border-radius:50%;background:#fff;padding:6px;margin:0 auto 14px;box-shadow:0 8px 30px #0006}.brand{font-size:1.5rem!important;margin-bottom:6px}#buzz{display:none!important}.brand{color:#c4b8ff;letter-spacing:.12em;text-transform:uppercase;font-size:.8rem;font-weight:800}.joinrow{display:flex;gap:8px}.joinrow input{flex:1;width:100%}#buzz{width:min(72vw,310px);height:min(72vw,310px);border-radius:50%;margin:24px auto 16px;background:linear-gradient(145deg,#ff5576,#c91b4d);font-size:clamp(2rem,10vw,3rem);box-shadow:0 12px 35px #d21c4c55}#buzz:disabled{background:#3a4358;box-shadow:none}.status{white-space:pre-line;min-height:2em;font-size:1.15rem;font-weight:700}.score{color:#c4b8ff}#choices{display:grid;gap:10px;margin:18px 0}#choices[hidden]{display:none}#choices button{text-align:left;padding:14px 16px}#choices button:disabled.good,#choices button:disabled.bad,#choices button:disabled.primary{opacity:1}.rv{display:grid;gap:8px;margin:12px 0;text-align:left}.rv div{padding:10px 12px;border-radius:12px;background:#0d1426;border-left:4px solid #35415c}.rv .c{border-color:var(--green)}.rv .x{border-color:var(--red)}.rv small{display:block;color:var(--muted);margin-top:4px}#timer{font-size:2.4rem;font-weight:800;margin:12px 0 0;color:#c4b8ff}#timer.low{color:var(--red)}#timer[hidden]{display:none}.intro{text-align:left}.intro[hidden]{display:none}.intro h1{text-align:center}.intro ul{padding-left:20px;line-height:1.55;margin:14px 0}.intro li{margin:9px 0}.agree{display:flex;gap:12px;align-items:flex-start;margin:18px 0;font-weight:700;cursor:pointer}.agree input{width:24px;height:24px;padding:0;flex:none;accent-color:#20c997}
+</style></head><body><main><img class="logo" src="/logo" alt="UET Lahore" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ccircle cx=%2250%22 cy=%2250%22 r=%2248%22 fill=%22%23123a7a%22 stroke=%22%23fff%22 stroke-width=%223%22/%3E%3Ctext x=%2250%22 y=%2262%22 font-family=%22Arial%22 font-weight=%22800%22 font-size=%2234%22 fill=%22%23fff%22 text-anchor=%22middle%22%3EUET%3C/text%3E%3C/svg%3E'"><div class="brand">UET QUIZ</div><section id="join" class="card" style="margin-top:18px"><h1>Join the game</h1><p class="muted">Enter your name to join the quiz.</p><form class="joinrow" id="joinForm"><input id="name" maxlength="20" autocomplete="name" placeholder="Your name" required><button class="primary">Join</button></form></section><section id="intro" class="card intro" style="margin-top:18px" hidden><h1>🎓 Welcome to the UET Quiz</h1><p class="muted" style="text-align:center">Please read these instructions carefully before you start.</p><ul>
+<li>📚 This quiz is about the <b>history and general information of UET Lahore</b>.</li>
+<li>📝 Every question is multiple choice. Choose <b>one answer</b>. You cannot change it after you choose.</li>
+<li>⏱ Each question has a <b>maximum of ${QUESTION_SECONDS} seconds</b>. When the time is over, the question disappears from your screen.</li>
+<li>🏆 <b>Speed matters.</b> The player with the highest score wins. If players have the same score, the player who answered correctly in less total time ranks higher.</li>
+<li>🙈 You will <b>not</b> see if an answer is right or wrong during the game. Your score, the top 3 winners and a review of your answers are shown at the end.</li>
+<li>🚫 <b>Do not refresh, close or leave this page</b> while playing, or you may miss a question. Keep your screen on and stay connected to the internet.</li>
+<li>⏳ The host starts each question. Stay on this page and wait for the next one.</li>
+<li>🤝 Play fairly: answer on your own, without searching or asking others.</li></ul>
+<label class="agree"><input type="checkbox" id="agree"><span>I have read and understood the instructions above.</span></label>
+<button id="readyBtn" class="primary" style="width:100%" disabled>✅ I am ready, let's play</button></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled hidden style="display:none"></button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
@@ -317,9 +328,14 @@ async function pick(i){await post('/api/answer',{id,choice:i});poll()}
 let joining=false;
 async function join(){if(joining)return;joining=true;try{await doJoin()}finally{joining=false}}
 let auto=false,declined=false;
-function showJoin(){declined=true;pub=null;$('game').hidden=true;$('join').hidden=false}
-async function doJoin(){name=$('name').value.trim()||name;if(!name)return;localStorage.quizPlayerName=name;const wasAuto=auto;auto=false;const r=await post('/api/join',{id,name,auto:wasAuto});if(r&&r.pub){pub=r.pub;$('join').hidden=true;$('game').hidden=false;draw()}else if(r&&r.removed){showJoin()}else if(!wasAuto)alert('Could not join. The game may be full.')}
+function showJoin(){declined=true;pub=null;$('game').hidden=true;$('intro').hidden=true;$('join').hidden=false}
+let sessionId='';
+function showIntro(){$('game').hidden=true;$('intro').hidden=false;$('agree').checked=false;$('readyBtn').disabled=true}
+function showGame(){$('intro').hidden=true;$('game').hidden=false;draw()}
+async function doJoin(){name=$('name').value.trim()||name;if(!name)return;localStorage.quizPlayerName=name;const wasAuto=auto;auto=false;const r=await post('/api/join',{id,name,auto:wasAuto});if(r&&r.pub){pub=r.pub;sessionId=r.session||'';$('join').hidden=true;if(!wasAuto)localStorage.quizReady='';if(localStorage.quizReady&&localStorage.quizReady===sessionId){post('/api/ready',{id});showGame()}else showIntro()}else if(r&&r.removed){showJoin()}else if(!wasAuto)alert('Could not join. The game may be full.')}
 $('name').value=name;$('joinForm').addEventListener('submit',e=>{e.preventDefault();auto=false;declined=false;join()});$('buzz').onclick=async()=>{await post('/api/buzz',{id});poll()};
+$('agree').onchange=()=>{$('readyBtn').disabled=!$('agree').checked};
+$('readyBtn').onclick=async()=>{if(!$('agree').checked)return;$('readyBtn').disabled=true;await post('/api/ready',{id});localStorage.quizReady=sessionId;showGame()};
 let off=0;
 function tick(){const t=$('timer');if(!state||state.phase!=='open'||!state.deadline||(state.mode==='choice'&&state.me)){t.hidden=true;return}const left=Math.max(0,Math.ceil((state.deadline-(Date.now()+off))/1000));t.hidden=false;t.textContent='⏱ '+left+'s';t.classList.toggle('low',left<=10);if(left===0)document.querySelectorAll('#choices button').forEach(b=>b.disabled=true)}
 setInterval(tick,250);
@@ -338,7 +354,7 @@ function draw(){if(!state||!pub)return;const me=state.players.find(p=>p.id===pub
 $('identity').textContent=me.name+(state.phase==='finished'?' · '+me.score+' points':'');
 if(state.phase==='finished'){$('round').textContent='Game over';$('question').textContent='🏆 Final results';$('buzz').hidden=true;$('choices').hidden=true;$('status').textContent=(state.podium.length?state.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' — '+x.score+' pts'+(x.tie?' · ⏱ '+(x.time/1000).toFixed(1)+'s':'')).join('\\n'):'No winners this time')+'\\n\\nYour score: '+me.score;renderReview();return}
 $('review').replaceChildren();$('round').textContent=state.phase==='lobby'?'Lobby':'Question '+state.question+' · '+state.phase;
-$('question').textContent=(state.mode==='choice'&&state.phase==='done')?'⏱ Time is up!':state.text||({lobby:'Waiting for the host…',open:'Get ready to buzz!',answering:'Answers are being checked',done:'Round complete'}[state.phase]);
+$('question').textContent=(state.mode==='choice'&&state.phase==='done')?'⏱ Time is up!':state.text||({lobby:'Waiting for the host to start…',open:'Get ready to buzz!',answering:'Answers are being checked',done:'Round complete'}[state.phase]);
 if(state.mode==='choice'){$('buzz').hidden=true;const m=state.me;
 if(m&&state.phase==='open'){$('round').textContent='Lobby';$('question').textContent='Waiting for the next question…';$('choices').hidden=true;$('timer').hidden=true;$('status').textContent='Answer submitted ✓\\nWait for the next question…';return}
 $('choices').hidden=state.phase==='done';renderChoices();const ca=state.options[state.correct];
@@ -346,7 +362,7 @@ $('status').textContent=state.phase==='open'?(m?'Answer submitted ✓':'Choose y
 $('buzz').hidden=false;$('choices').hidden=true;
 const pos=state.buzzers.findIndex(x=>x.id===pub);
 $('buzz').disabled=state.phase!=='open'||pos!==-1;
-$('status').textContent=state.phase==='open'?(pos>=0?'You buzzed — position #'+(pos+1):'Buzz when you know the answer!'):state.phase==='answering'?(pos===state.turn?'Your turn to answer!':pos>=0?'You are #'+(pos+1)+' in the queue':(state.buzzers[state.turn]?.name||'Player')+' is answering…'):state.phase==='done'?'Round over':'Wait for the next question…'}
+$('status').textContent=state.phase==='lobby'?'You are ready ✓ — waiting for the host to start the game…':state.phase==='open'?(pos>=0?'You buzzed — position #'+(pos+1):'Buzz when you know the answer!'):state.phase==='answering'?(pos===state.turn?'Your turn to answer!':pos>=0?'You are #'+(pos+1)+' in the queue':(state.buzzers[state.turn]?.name||'Player')+' is answering…'):state.phase==='done'?'Round over':'Wait for the next question…'}
 </script></body></html>`;
 
 const HOST = `<!doctype html><html><head><title>Quiz Host</title>${base}<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><style>
@@ -391,11 +407,11 @@ $('fs').onclick=()=>{try{$('podium').requestFullscreen()}catch{}};
 $('removeAll').onclick=async()=>{if(confirm('Remove ALL participants? They will go back to the join screen.'))await act('removeAll')};
 $('reset').onclick=async()=>{if(confirm('Reset all scores and start a new game?')&&await act('reset')){idx=0;save();drawList()}};
 drawList();
-function render(s){$('summary').textContent='Question '+s.question+' · '+s.phase+' · '+s.players.length+' player'+(s.players.length===1?'':'s');$('playerCount').textContent=s.players.length;
+function render(s){$('summary').textContent='Question '+s.question+' · '+s.phase+' · '+s.players.length+' player'+(s.players.length===1?'':'s')+' · ✅ '+s.players.filter(p=>p.ready).length+' ready';$('playerCount').textContent=s.players.length;
 const current=s.phase==='answering'?s.buzzers[s.turn]:null;$('current').textContent=s.phase==='finished'?(s.podium.length?'🏆 '+s.podium.map(x=>['🥇','🥈','🥉'][x.rank-1]+' '+x.name+' ('+x.score+')').join('   '):'Game over'):s.mode==='choice'&&s.phase==='open'?'Answers in: '+s.answered+' / '+s.players.length+' · ⏱ '+Math.max(0,Math.ceil((s.deadline-s.now)/1000))+'s left':s.mode==='choice'&&s.phase==='done'?'Correct answer: '+(s.options[s.correct]||''):current?'Answering now: '+current.name:(s.text?'Question: '+s.text:'No one is answering');
 $('correct').disabled=$('incorrect').disabled=s.phase!=='answering';$('close').disabled=s.phase!=='open';$('start').disabled=!(s.phase==='lobby'||s.phase==='done');$('finish').disabled=s.phase==='finished';
 $('queue').replaceChildren(...(s.buzzers.length?s.buzzers.map((b,i)=>{const li=document.createElement('li');li.textContent='#'+(i+1)+' · '+b.name+(b.result==='correct'?' ✓':b.result==='incorrect'?' ✕':'');if(s.phase==='answering'&&i===s.turn)li.classList.add('active');return li}):[empty('No buzzes yet')]));
-const sorted=[...s.players].sort((a,b)=>b.score-a.score);$('leaderboard').replaceChildren(...(sorted.length?sorted.slice(0,10).map(p=>{const li=document.createElement('li');li.textContent=p.name+' — '+p.score+' pts';return li}):[empty('No players yet')]));$('players').replaceChildren(...s.players.map(p=>{const d=document.createElement('div');d.className='player';d.textContent=p.name+' · '+p.score+' pts';const x=document.createElement('button');x.textContent='Remove';x.style.cssText='margin-left:10px;padding:3px 10px;font-size:.8rem';x.onclick=()=>{if(confirm('Remove '+p.name+'?'))act('kick',{pub:p.id})};d.append(x);return d}));showPodium(s)}
+const sorted=[...s.players].sort((a,b)=>b.score-a.score);$('leaderboard').replaceChildren(...(sorted.length?sorted.slice(0,10).map(p=>{const li=document.createElement('li');li.textContent=p.name+' — '+p.score+' pts';return li}):[empty('No players yet')]));$('players').replaceChildren(...s.players.map(p=>{const d=document.createElement('div');d.className='player';d.textContent=(p.ready?'✅ ':'⏳ ')+p.name+' · '+p.score+' pts';const x=document.createElement('button');x.textContent='Remove';x.style.cssText='margin-left:10px;padding:3px 10px;font-size:.8rem';x.onclick=()=>{if(confirm('Remove '+p.name+'?'))act('kick',{pub:p.id})};d.append(x);return d}));showPodium(s)}
 let dismissed=false,lastPod='';
 function showPodium(s){const p=$('podium');if(s.phase!=='finished'){dismissed=false;p.hidden=true;lastPod='';return}
 if(dismissed){p.hidden=true;return}p.hidden=false;
@@ -452,9 +468,14 @@ const server = http.createServer(async (req, res) => {
       removed.delete(id);
       const existing = players.get(id);
       if (!existing && players.size >= MAX_PLAYERS) return json(res, 400, { error: 'Game is full' });
-      const p = existing || { pub: String(nextPub++), name, score: 0, time: 0 };
+      const p = existing || { pub: String(nextPub++), name, score: 0, time: 0, ready: false };
       p.name = name; players.set(id, p); scheduleState();
-      return json(res, 200, { ok: true, pub: p.pub });
+      return json(res, 200, { ok: true, pub: p.pub, session: sessionId });
+    }
+    if (url.pathname === '/api/ready') {
+      const p = players.get(String(body.id || ''));
+      if (p) { p.ready = true; scheduleState(); }
+      return json(res, 200, { ok: !!p });
     }
     if (url.pathname === '/api/buzz') {
       const id = String(body.id || '');
@@ -519,7 +540,7 @@ const server = http.createServer(async (req, res) => {
       } else if (action === 'reset') {
         clearTimeout(roundTimer); buzzMs.length = 0; for (const p of players.values()) { p.score = 0; p.time = 0; }
         Object.assign(game, { phase: 'lobby', question: 0, deadline: 0, text: '', mode: 'buzz', options: [], buzzers: [], answers: [], turn: 0, winners: [], podium: [] });
-        picks = new Map(); rounds.length = 0; secret.correct = -1;
+        picks = new Map(); rounds.length = 0; secret.correct = -1; sessionId = crypto.randomBytes(6).toString('hex');
       } else return json(res, 400, { error: 'Action is not valid in the current game phase' });
       sendState(); return json(res, 200, { ok: true });
     }
