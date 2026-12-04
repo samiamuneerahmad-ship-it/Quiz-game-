@@ -314,7 +314,7 @@ main{max-width:560px;margin:6vh auto;text-align:center}.logo{display:block;width
 <li>⏳ The host starts each question. Stay on this page and wait for the next one.</li>
 <li>🤝 Play fairly: answer on your own, without searching or asking others.</li></ul>
 <label class="agree"><input type="checkbox" id="agree"><span>I have read and understood the instructions above.</span></label>
-<button id="readyBtn" class="primary" style="width:100%" disabled>✅ I am ready, let's play</button></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled hidden style="display:none"></button><div id="status" class="status"></div><div id="review"></div><p class="muted">One buzz or answer per question.</p></section></main>
+<button id="readyBtn" class="primary" style="width:100%" disabled>✅ I am ready, let's play</button></section><section id="game" class="card" style="margin-top:18px" hidden><div id="identity" class="score"></div><h2 id="question">Waiting for the host…</h2><div id="round" class="pill">Lobby</div><div id="timer" hidden></div><br><div id="choices" hidden></div><button id="buzz" disabled hidden style="display:none"></button><div id="status" class="status"></div><div id="review"></div><p class="muted">⚡ Answer quickly, speed counts. Please do not refresh or leave this page.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
